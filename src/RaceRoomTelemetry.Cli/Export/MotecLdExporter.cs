@@ -157,26 +157,26 @@ internal static class MotecLdExporter
         writer.Write((ushort)0x4240);
         writer.Write((ushort)0x0f);
         writer.Write(0x1f44u);
-        WriteFixedAscii(writer, "ADL", 8);
+        WriteFixedLatin1(writer, "ADL", 8);
         writer.Write((ushort)420);
         writer.Write((ushort)0xadb0);
         writer.Write((uint)channelCount);
         WriteZeros(writer, 4);
-        WriteFixedAscii(writer, localStart.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), 16);
+        WriteFixedLatin1(writer, localStart.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), 16);
         WriteZeros(writer, 16);
-        WriteFixedAscii(writer, localStart.ToString("HH:mm:ss", CultureInfo.InvariantCulture), 16);
+        WriteFixedLatin1(writer, localStart.ToString("HH:mm:ss", CultureInfo.InvariantCulture), 16);
         WriteZeros(writer, 16);
-        WriteFixedAscii(writer, "", 64);
-        WriteFixedAscii(writer, "", 64);
+        WriteFixedLatin1(writer, "", 64);
+        WriteFixedLatin1(writer, "", 64);
         WriteZeros(writer, 64);
-        WriteFixedAscii(writer, session.TrackName, 64);
+        WriteFixedLatin1(writer, session.TrackName, 64);
         WriteZeros(writer, 64 + 1024);
         writer.Write(0xc81a4u);
         WriteZeros(writer, 66);
-        WriteFixedAscii(writer, "RaceRoom telemetry export", 64);
+        WriteFixedLatin1(writer, "RaceRoom telemetry export", 64);
         WriteZeros(writer, 126);
-        WriteFixedAscii(writer, session.TrackName, 64);
-        WriteFixedAscii(writer, session.LayoutName, 64);
+        WriteFixedLatin1(writer, session.TrackName, 64);
+        WriteFixedLatin1(writer, session.LayoutName, 64);
 
         var header = stream.ToArray();
         if (header.Length != HeaderSize)
@@ -191,9 +191,9 @@ internal static class MotecLdExporter
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
-        WriteFixedAscii(writer, session.TrackName, 64);
-        WriteFixedAscii(writer, session.LayoutName, 64);
-        WriteFixedAscii(writer, "Exported from RaceRoom Telemetry Tool", 1024);
+        WriteFixedLatin1(writer, session.TrackName, 64);
+        WriteFixedLatin1(writer, session.LayoutName, 64);
+        WriteFixedLatin1(writer, "Exported from RaceRoom Telemetry Tool", 1024);
         writer.Write((ushort)0);
         return stream.ToArray();
     }
@@ -225,9 +225,9 @@ internal static class MotecLdExporter
             writer.Write((ushort)1);
             writer.Write((ushort)1);
             writer.Write((short)0);
-            WriteFixedAscii(writer, channel.Definition.Name, 32);
-            WriteFixedAscii(writer, channel.Definition.ShortName, 8);
-            WriteFixedAscii(writer, channel.Definition.Unit, 12);
+            WriteFixedLatin1(writer, channel.Definition.Name, 32);
+            WriteFixedLatin1(writer, channel.Definition.ShortName, 8);
+            WriteFixedLatin1(writer, channel.Definition.Unit, 12);
             WriteZeros(writer, 32);
 
             dataPointer = checked(dataPointer + (long)channel.Values.Length * sizeof(float));
@@ -266,14 +266,14 @@ internal static class MotecLdExporter
         return value is { } number && double.IsFinite(number);
     }
 
-    private static void WriteFixedAscii(BinaryWriter writer, string value, int width)
+    private static void WriteFixedLatin1(BinaryWriter writer, string value, int width)
     {
-        if (value.Any(character => character > 0x7f))
+        if (value.Any(character => character > 0xff))
         {
-            throw new InvalidDataException("MoTeC log metadata must contain ASCII characters only.");
+            throw new InvalidDataException("MoTeC log metadata must be representable in Latin-1.");
         }
 
-        var bytes = Encoding.ASCII.GetBytes(value);
+        var bytes = Encoding.Latin1.GetBytes(value);
         if (bytes.Length > width)
         {
             throw new InvalidDataException($"MoTeC log metadata exceeds its {width}-byte field.");

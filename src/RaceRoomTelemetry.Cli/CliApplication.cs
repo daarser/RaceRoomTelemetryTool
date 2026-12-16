@@ -187,6 +187,11 @@ internal static class CliApplication
         {
             MotecLdExporter.Write(outputPath, session, samples);
         }
+        catch (InvalidDataException exception)
+        {
+            Console.Error.WriteLine($"Could not export MoTeC log: {exception.Message}");
+            return 5;
+        }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
         {

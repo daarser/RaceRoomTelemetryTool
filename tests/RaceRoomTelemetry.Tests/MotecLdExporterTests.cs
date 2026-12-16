@@ -15,7 +15,7 @@ public sealed class MotecLdExporterTests
             Guid.NewGuid(),
             DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow.AddSeconds(1),
-            "Test Track",
+            "Nürburgring",
             "Grand Prix",
             2);
         var samples = new[]
@@ -33,6 +33,9 @@ public sealed class MotecLdExporterTests
             Assert.Equal(0x40u, ReadUInt32(file, 0));
             Assert.Equal(13384u, metadataPointer);
             Assert.Equal(14u, ReadUInt32(file, 86));
+            Assert.Equal(
+                "Nürburgring",
+                Encoding.Latin1.GetString(file, 1762, 64).TrimEnd('\0'));
 
             var speedChannel = ReadChannel(file, metadataPointer);
             Assert.Equal("Ground Speed", speedChannel.Name);
