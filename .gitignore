@@ -1,0 +1,24 @@
+# Build output
+**/bin/
+**/obj/
+[Dd]ebug/
+[Rr]elease/
+[Aa]rtifacts/
+
+# Test output
+TestResults/
+
+# IDE files
+.vs/
+.idea/
+*.user
+*.suo
+
+# Telemetry databases
+*.db
+*.db-shm
+*.db-wal
+
+# OS files
+.DS_Store
+Thumbs.db
