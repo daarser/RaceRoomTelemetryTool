@@ -1,3 +1,4 @@
+using RaceRoomTelemetry.Cli.Export;
 using RaceRoomTelemetry.Cli.Storage;
 using RaceRoomTelemetry.Cli.Telemetry;
 
@@ -43,9 +44,7 @@ internal static class CliApplication
             case "sessions":
                 return await ListSessionsAsync(databasePath);
             case "export":
-                Console.Error.WriteLine(
-                    "Native MoTeC .ld export is not available yet: no supported writer or public format specification has been verified.");
-                return 5;
+                return await ExportAsync(databasePath, options);
             default:
                 Console.Error.WriteLine($"Unknown command: {args[0]}");
                 PrintUsage();
@@ -134,6 +133,68 @@ internal static class CliApplication
                 $"{session.Id}  {session.StartedUtc:O}  {session.TrackName} / {session.LayoutName}  {session.SampleCount} samples");
         }
 
+        return 0;
+    }
+
+    private static async Task<int> ExportAsync(
+        string databasePath,
+        IReadOnlyDictionary<string, string> options)
+    {
+        if (!options.TryGetValue("--session", out var sessionValue) ||
+            !Guid.TryParse(sessionValue, out var sessionId))
+        {
+            Console.Error.WriteLine("Export requires a valid --session ID.");
+            PrintUsage();
+            return 2;
+        }
+
+        if (!options.TryGetValue("--output", out var outputPath) ||
+            !string.Equals(Path.GetExtension(outputPath), ".ld", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("Export requires an --output path ending in .ld.");
+            PrintUsage();
+            return 2;
+        }
+
+        if (!File.Exists(databasePath))
+        {
+            Console.Error.WriteLine($"Database not found: {databasePath}");
+            return 4;
+        }
+
+        var fullDatabasePath = Path.GetFullPath(databasePath);
+        var fullOutputPath = Path.GetFullPath(outputPath);
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (string.Equals(fullDatabasePath, fullOutputPath, pathComparison))
+        {
+            Console.Error.WriteLine("The output path must not overwrite the database.");
+            return 2;
+        }
+
+        await using var store = await TelemetryStore.OpenAsync(databasePath);
+        var session = (await store.ListSessionsAsync())
+            .FirstOrDefault(candidate => candidate.Id == sessionId);
+        if (session is null)
+        {
+            Console.Error.WriteLine($"Session not found: {sessionId}");
+            return 4;
+        }
+
+        var samples = await store.ReadSamplesAsync(sessionId);
+        try
+        {
+            MotecLdExporter.Write(outputPath, session, samples);
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Console.Error.WriteLine($"Could not export MoTeC log: {exception.Message}");
+            return 5;
+        }
+
+        Console.WriteLine($"Exported {samples.Count} samples to {fullOutputPath}.");
         return 0;
     }
 
