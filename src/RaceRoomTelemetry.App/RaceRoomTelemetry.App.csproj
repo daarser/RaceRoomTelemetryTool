@@ -9,7 +9,7 @@
     <FileVersion>1.0.0.0</FileVersion>
     <InformationalVersion>1.0.1</InformationalVersion>
   </PropertyGroup>
-  <ItemGr
+  <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
