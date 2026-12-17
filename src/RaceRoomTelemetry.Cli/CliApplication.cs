@@ -81,7 +81,6 @@ internal static class CliApplication
         RaceRoomSharedMemorySource source,
         string databasePath)
     {
-        await using var store = await TelemetryStore.OpenAsync(databasePath);
         using var cancellationSource = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, eventArgs) =>
         {
@@ -92,7 +91,7 @@ internal static class CliApplication
 
         try
         {
-            await TelemetryRecorder.RecordAsync(source, store, cancellationSource.Token);
+            await TelemetryRecorder.RecordAsync(source, databasePath, cancellationSource.Token);
             return 0;
         }
         catch (NotSupportedException exception)

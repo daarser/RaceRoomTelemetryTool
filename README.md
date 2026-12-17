@@ -10,7 +10,7 @@ dotnet run --project src/RaceRoomTelemetry.Cli -- sessions [--database telemetry
 dotnet run --project src/RaceRoomTelemetry.Cli -- export --session <id> --output session.ld [--database telemetry.db]
 ```
 
-Recording polls the shared-memory block at a 20 ms target interval (50 Hz). It records available samples without interpolation. Press Ctrl+C to stop. Session metadata and samples are stored in SQLite.
+Recording waits until RaceRoom reports an active (green) session and the player has left the garage and pit lane. While waiting it does not open or write to the database. It then polls at a 20 ms target interval (50 Hz), recording available samples without interpolation. Press Ctrl+C to stop waiting or recording. Session metadata and samples are stored in SQLite.
 
 The shared-memory reader currently supports RaceRoom API version 3.6. Its layout is based on the public [RaceRoom shared-memory API sample](https://github.com/kwstudios-sweden/r3e-api).
 

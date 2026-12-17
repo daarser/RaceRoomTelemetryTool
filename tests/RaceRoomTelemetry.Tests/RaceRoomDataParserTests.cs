@@ -14,6 +14,10 @@ public sealed class RaceRoomDataParserTests
         Encoding.UTF8.GetBytes("Grand Prix").CopyTo(data, 664);
         WriteInt32(data, 728, 12);
         WriteInt32(data, 732, 3);
+        WriteInt32(data, 780, 0);
+        WriteInt32(data, 796, 5);
+        WriteInt32(data, 848, 0);
+        WriteInt32(data, 1388, 0);
         WriteDouble(data, 48, 123.5);
         WriteDouble(data, 56, 1000.25);
         WriteDouble(data, 64, 2.5);
@@ -36,6 +40,7 @@ public sealed class RaceRoomDataParserTests
         Assert.Equal("Grand Prix", frame.Metadata.LayoutName);
         Assert.Equal(12, frame.Metadata.TrackId);
         Assert.Equal(3, frame.Metadata.LayoutId);
+        Assert.True(frame.SessionState.CanStartRecording);
         Assert.Equal(123.5, frame.Telemetry.SimulationTimeSeconds!.Value);
         Assert.Equal(50, frame.Telemetry.SpeedMetersPerSecond!.Value);
         Assert.Equal(60, frame.Telemetry.EngineRpm!.Value, precision: 4);
@@ -70,6 +75,8 @@ public sealed class RaceRoomDataParserTests
         WriteSingle(data, 1392, -1);
         WriteSingle(data, 1396, -1);
         WriteInt32(data, 1408, -2);
+        WriteInt32(data, 796, 4);
+        WriteInt32(data, 848, 1);
         WriteSingle(data, 1456, -1);
         WriteSingle(data, 1500, -1);
         WriteSingle(data, 1508, -1);
@@ -87,6 +94,7 @@ public sealed class RaceRoomDataParserTests
         Assert.Null(frame.Telemetry.Brake);
         Assert.Null(frame.Telemetry.Clutch);
         Assert.Equal(-0.25, frame.Telemetry.Steering!.Value, precision: 6);
+        Assert.False(frame.SessionState.CanStartRecording);
     }
 
     [Fact]

@@ -10,10 +10,18 @@ internal static class RaceRoomDataParser
     private const int SupportedMinorVersion = 6;
 
     // These offsets follow the published RaceRoom shared-memory v3.6 layout.
+    private const int GamePausedOffset = 20;
+    private const int GameInMenusOffset = 24;
+    private const int GameInReplayOffset = 28;
+    private const int GamePlayerInGarageOffset = 36;
     private const int TrackNameOffset = 600;
     private const int LayoutNameOffset = 664;
     private const int TrackIdOffset = 728;
     private const int LayoutIdOffset = 732;
+    private const int SessionTypeOffset = 780;
+    private const int SessionPhaseOffset = 796;
+    private const int InPitlaneOffset = 848;
+    private const int ControlTypeOffset = 1388;
     private const int SimulationTimeOffset = 48;
     private const int PositionOffset = 56;
     private const int SpeedOffset = 1392;
@@ -54,6 +62,16 @@ internal static class RaceRoomDataParser
             ReadNullableId(ReadInt32(data, TrackIdOffset)),
             ReadNullableId(ReadInt32(data, LayoutIdOffset)));
 
+        var sessionState = new RaceRoomSessionState(
+            ReadInt32(data, GamePausedOffset),
+            ReadInt32(data, GameInMenusOffset),
+            ReadInt32(data, GameInReplayOffset),
+            ReadInt32(data, GamePlayerInGarageOffset),
+            ReadInt32(data, SessionTypeOffset),
+            ReadInt32(data, SessionPhaseOffset),
+            ReadInt32(data, InPitlaneOffset),
+            ReadInt32(data, ControlTypeOffset));
+
         var telemetry = new RaceRoomSnapshot(
             IsFiniteAndNonNegative(gameTime) ? gameTime : null,
             ToNullableNonNegative(ReadSingle(data, SpeedOffset)),
@@ -71,7 +89,7 @@ internal static class RaceRoomDataParser
             ToNullableFinite(ReadDouble(data, PositionOffset + sizeof(double))),
             ToNullableFinite(ReadDouble(data, PositionOffset + sizeof(double) * 2)));
 
-        return new RaceRoomFrame(metadata, telemetry);
+        return new RaceRoomFrame(metadata, telemetry, sessionState);
     }
 
     private static int ReadInt32(ReadOnlySpan<byte> data, int offset)
@@ -133,7 +151,32 @@ internal sealed record RaceRoomMetadata(
 
 internal sealed record RaceRoomFrame(
     RaceRoomMetadata Metadata,
-    RaceRoomSnapshot Telemetry);
+    RaceRoomSnapshot Telemetry,
+    RaceRoomSessionState SessionState);
+
+internal sealed record RaceRoomSessionState(
+    int GamePaused,
+    int GameInMenus,
+    int GameInReplay,
+    int PlayerInGarage,
+    int SessionType,
+    int SessionPhase,
+    int InPitlane,
+    int ControlType)
+{
+    private const int PlayerControl = 0;
+    private const int GreenSessionPhase = 5;
+
+    public bool CanStartRecording =>
+        GamePaused == 0 &&
+        GameInMenus == 0 &&
+        GameInReplay == 0 &&
+        PlayerInGarage == 0 &&
+        SessionType >= 0 &&
+        SessionPhase == GreenSessionPhase &&
+        InPitlane == 0 &&
+        ControlType == PlayerControl;
+}
 
 internal sealed record RaceRoomSnapshot(
     double? SimulationTimeSeconds,

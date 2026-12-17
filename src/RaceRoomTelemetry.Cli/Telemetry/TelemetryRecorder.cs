@@ -9,10 +9,25 @@ internal static class TelemetryRecorder
 
     public static async Task RecordAsync(
         RaceRoomSharedMemorySource source,
-        TelemetryStore store,
+        string databasePath,
         CancellationToken cancellationToken)
     {
-        var firstFrame = source.ReadFrame();
+        Console.WriteLine("Waiting for the session to go green and the player to leave the pits...");
+        using var timer = new PeriodicTimer(SampleInterval);
+        RaceRoomFrame firstFrame;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            firstFrame = source.ReadFrame();
+            if (firstFrame.SessionState.CanStartRecording)
+            {
+                break;
+            }
+
+            await timer.WaitForNextTickAsync(cancellationToken);
+        }
+
+        await using var store = await TelemetryStore.OpenAsync(databasePath, cancellationToken);
         var session = new TelemetrySession(
             Guid.NewGuid(),
             DateTimeOffset.UtcNow,
@@ -27,7 +42,7 @@ internal static class TelemetryRecorder
 
         var stopwatch = Stopwatch.StartNew();
         long sequence = 0;
-        using var timer = new PeriodicTimer(SampleInterval);
+        using var recordingTimer = new PeriodicTimer(SampleInterval);
 
         try
         {
@@ -44,7 +59,7 @@ internal static class TelemetryRecorder
                     Console.WriteLine($"{sequence} samples recorded.");
                 }
 
-                await timer.WaitForNextTickAsync(cancellationToken);
+                await recordingTimer.WaitForNextTickAsync(cancellationToken);
             }
         }
         finally
