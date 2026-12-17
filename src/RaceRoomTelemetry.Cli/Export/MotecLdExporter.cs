@@ -34,7 +34,54 @@ public static class MotecLdExporter
         new("Lap Number", "LapNo", "", sample => GetChannel(sample, "CompletedLaps") is { } lap
             ? lap + 1
             : null),
-        new("Lap Distance", "LapDist", "m", sample => GetChannel(sample, "LapDistance"))
+        new("Lap Distance", "LapDist", "m", sample => GetChannel(sample, "LapDistance")),
+        new("Corr Speed", "CorrSpd", "km/h", sample => Scale(sample.SpeedMetersPerSecond, 3.6)),
+        new("G Force Long", "GForceL", "G", sample => Scale(sample.LongitudinalAcceleration, 1 / 9.80665)),
+        new("G Force Lat", "GForceH", "G", sample => Scale(sample.LateralAcceleration, 1 / 9.80665)),
+        new("G Force Vert", "GForceV", "G", sample => Scale(sample.VerticalAcceleration, 1 / 9.80665)),
+        new("Steered Angle", "SteerAng", "deg", GetSteeredAngle),
+        new("Brake Status", "BrkStat", "", sample => sample.Brake is { } brake
+            ? brake > 0 ? 1d : 0d
+            : null),
+        new("Brake Bias Setting", "BrkBias", "%", sample => Scale(
+            GetNonNegativeChannel(sample, "Player.BrakeBias"),
+            100)),
+        new("Engine Temp", "EngTemp", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.EngineTemp")),
+        new("Eng Oil Temp", "OilTemp", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.EngineOilTemp")),
+        new("Eng Oil Pres", "OilPres", "kPa", sample =>
+            GetNonNegativeChannel(sample, "Player.EngineOilPressure")),
+        new("Fuel Pres", "FuelPres", "kPa", sample =>
+            GetNonNegativeChannel(sample, "Player.FuelPressure")),
+        new("Brake Temp FL", "BrkTmpFL", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.BrakeTemp.FrontLeft.CurrentTemp")),
+        new("Brake Temp FR", "BrkTmpFR", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.BrakeTemp.FrontRight.CurrentTemp")),
+        new("Brake Temp RL", "BrkTmpRL", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.BrakeTemp.RearLeft.CurrentTemp")),
+        new("Brake Temp RR", "BrkTmpRR", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.BrakeTemp.RearRight.CurrentTemp")),
+        new("Susp Pos FL", "SuspFL", "mm", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionDeflection.FrontLeft"), 1000)),
+        new("Susp Pos FR", "SuspFR", "mm", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionDeflection.FrontRight"), 1000)),
+        new("Susp Pos RL", "SuspRL", "mm", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionDeflection.RearLeft"), 1000)),
+        new("Susp Pos RR", "SuspRR", "mm", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionDeflection.RearRight"), 1000)),
+        new("Damper Vel FL", "DamVelFL", "mm/s", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionVelocity.FrontLeft"), 1000)),
+        new("Damper Vel FR", "DamVelFR", "mm/s", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionVelocity.FrontRight"), 1000)),
+        new("Damper Vel RL", "DamVelRL", "mm/s", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionVelocity.RearLeft"), 1000)),
+        new("Damper Vel RR", "DamVelRR", "mm/s", sample =>
+            Scale(GetChannel(sample, "Player.SuspensionVelocity.RearRight"), 1000)),
+        new("Tyre Temp FL Centre", "TTempFLC", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.TireTemp.FrontLeft.CurrentTemp.Center")),
+        new("Tyre Temp FR Center", "TTempFRC", "C", sample =>
+            GetNonNegativeChannel(sample, "Player.TireTemp.FrontRight.CurrentTemp.Center"))
     ];
 
     public static void Write(
@@ -408,6 +455,22 @@ public static class MotecLdExporter
     private static double? GetChannel(TelemetrySample sample, string name)
     {
         return sample.Channels?.TryGetValue(name, out var value) == true ? value : null;
+    }
+
+    private static double? GetNonNegativeChannel(TelemetrySample sample, string name)
+    {
+        return GetChannel(sample, name) is { } value && value >= 0 ? value : null;
+    }
+
+    private static double? GetSteeredAngle(TelemetrySample sample)
+    {
+        var steeringInput = GetChannel(sample, "Player.SteerInputRaw");
+        var steeringLock = GetChannel(sample, "Player.SteerLockDegrees");
+        return steeringInput is { } input &&
+               steeringLock is { } lockDegrees &&
+               lockDegrees > 0
+            ? input * lockDegrees
+            : null;
     }
 
     private static ChannelDefinition CreateApiChannelDefinition(string key)

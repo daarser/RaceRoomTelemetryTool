@@ -41,7 +41,7 @@ public sealed class MotecLdExporterTests
             var metadataPointer = ReadUInt32(file, 8);
             Assert.Equal(0x40u, ReadUInt32(file, 0));
             Assert.Equal(13384u, metadataPointer);
-            Assert.Equal(14u, ReadUInt32(file, 86));
+            Assert.Equal(19u, ReadUInt32(file, 86));
             Assert.Equal(
                 "Nürburgring",
                 Encoding.Latin1.GetString(file, 1762, 64).TrimEnd('\0'));
@@ -149,7 +149,7 @@ public sealed class MotecLdExporterTests
             MotecLdExporter.Write(outputPath, session, stint, samples);
             var file = File.ReadAllBytes(outputPath);
             var firstChannel = ReadChannel(file, ReadUInt32(file, 8));
-            Assert.Equal(19u, ReadUInt32(file, 86));
+            Assert.Equal(24u, ReadUInt32(file, 86));
             Assert.Equal((ushort)20, ReadUInt16(file, (int)ReadUInt32(file, 8) + 22));
 
             var channelPointer = firstChannel.NextPointer;
@@ -181,6 +181,80 @@ public sealed class MotecLdExporterTests
             Assert.Equal(100f, ReadSingle(file, (int)lapDistance!.DataPointer));
             Assert.NotNull(tireLoad);
             Assert.Equal(455f, ReadSingle(file, (int)tireLoad!.DataPointer + sizeof(float)));
+        }
+        finally
+        {
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+
+            var metadataPath = Path.ChangeExtension(outputPath, ".ldx");
+            if (File.Exists(metadataPath))
+            {
+                File.Delete(metadataPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void WriteMapsAvailableRaceRoomValuesToWorksheetChannelNames()
+    {
+        var outputPath = Path.Combine(Path.GetTempPath(), $"race-room-{Guid.NewGuid():N}.ld");
+        var session = new TelemetrySessionSummary(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            null,
+            "Test Track",
+            "Practice",
+            2);
+        var stint = new TelemetryStintSummary(
+            Guid.NewGuid(),
+            session.Id,
+            1,
+            session.StartedUtc,
+            null,
+            50,
+            2);
+        var channels = new Dictionary<string, double?>
+        {
+            ["Player.SteerInputRaw"] = 0.5,
+            ["Player.SteerLockDegrees"] = 360,
+            ["Player.BrakeBias"] = 0.3,
+            ["Player.EngineTemp"] = 95,
+            ["Player.EngineOilTemp"] = 110,
+            ["Player.EngineOilPressure"] = 350,
+            ["Player.FuelPressure"] = 240,
+            ["Player.BrakeTemp.FrontLeft.CurrentTemp"] = 550,
+            ["Player.SuspensionDeflection.FrontLeft"] = 0.03,
+            ["Player.SuspensionVelocity.FrontLeft"] = -0.4,
+            ["Player.TireTemp.FrontLeft.CurrentTemp.Center"] = 81
+        };
+        var samples = new[]
+        {
+            CreateSample(0, 0) with { Channels = channels },
+            CreateSample(1, 0.02) with { Channels = channels }
+        };
+
+        try
+        {
+            MotecLdExporter.Write(outputPath, session, stint, samples);
+            var file = File.ReadAllBytes(outputPath);
+            var metadataPointer = ReadUInt32(file, 8);
+
+            AssertChannel(file, metadataPointer, "Corr Speed", "km/h", 261f);
+            AssertChannel(file, metadataPointer, "G Force Long", "G", (float)(1.2 / 9.80665));
+            AssertChannel(file, metadataPointer, "Steered Angle", "deg", 180f);
+            AssertChannel(file, metadataPointer, "Brake Status", "", 1f);
+            AssertChannel(file, metadataPointer, "Brake Bias Setting", "%", 30f);
+            AssertChannel(file, metadataPointer, "Engine Temp", "C", 95f);
+            AssertChannel(file, metadataPointer, "Eng Oil Temp", "C", 110f);
+            AssertChannel(file, metadataPointer, "Eng Oil Pres", "kPa", 350f);
+            AssertChannel(file, metadataPointer, "Fuel Pres", "kPa", 240f);
+            AssertChannel(file, metadataPointer, "Brake Temp FL", "C", 550f);
+            AssertChannel(file, metadataPointer, "Susp Pos FL", "mm", 30f);
+            AssertChannel(file, metadataPointer, "Damper Vel FL", "mm/s", -400f);
+            AssertChannel(file, metadataPointer, "Tyre Temp FL Centre", "C", 81f);
         }
         finally
         {
@@ -308,6 +382,30 @@ public sealed class MotecLdExporterTests
     {
         return BitConverter.Int32BitsToSingle(
             BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, sizeof(float))));
+    }
+
+    private static void AssertChannel(
+        byte[] file,
+        uint metadataPointer,
+        string name,
+        string unit,
+        float expectedValue)
+    {
+        var pointer = metadataPointer;
+        while (pointer != 0)
+        {
+            var channel = ReadChannel(file, pointer);
+            if (channel.Name == name)
+            {
+                Assert.Equal(unit, channel.Unit);
+                Assert.Equal(expectedValue, ReadSingle(file, (int)channel.DataPointer), precision: 4);
+                return;
+            }
+
+            pointer = channel.NextPointer;
+        }
+
+        Assert.Fail($"Channel '{name}' was not exported.");
     }
 
     private static ParsedChannel ReadChannel(byte[] data, uint metadataPointer)

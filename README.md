@@ -27,7 +27,7 @@ SQLite schema version 2 relates `sessions` to `stints` (one-to-many), with `samp
 
 Common channels remain typed sample columns for querying and MoTeC export. Each sample also stores all numeric scalar fields exposed by the RaceRoom v3.6 shared-memory layout in `channels_json`; this lets the schema retain new channel values without adding a database column for each API update. Driver/opponent arrays are not recorded; the capture is for the player's car.
 
-MoTeC export emits a `.ld` and companion `.ldx` per stint. The `.ld` includes the captured RaceRoom channels plus lap number and lap distance; the `.ldx` contains lap-beacon markers derived from completed-lap changes so MoTeC separates each lap. Exports use the stint's selected sampling rate. Validate files in MoTeC i2 on Windows before relying on them for analysis.
+MoTeC export emits a `.ld` and companion `.ldx` per stint. The `.ld` includes captured RaceRoom channels, lap number and lap distance, plus aliases for channels available in the supplied MoTeC worksheets (for example corrected speed, G forces, engine temperatures and suspension data). The `.ldx` contains lap-beacon markers derived from completed-lap changes so MoTeC separates each lap. Worksheet channels without an equivalent RaceRoom signal are not synthesized. Exports use the stint's selected sampling rate. Validate files in MoTeC i2 on Windows before relying on them for analysis.
 
 The shared-memory structure is based on the public-domain [RaceRoom API sample](https://github.com/kwstudios-sweden/r3e-api). Car names are resolved using the public-domain [RaceRoom car catalog](https://github.com/kwstudios-sweden/r3e-spectator-overlay).
 
