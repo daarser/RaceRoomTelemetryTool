@@ -42,6 +42,7 @@ public sealed class CliApplicationTests
             Assert.Equal(0, exitCode);
             Assert.True(File.Exists(outputPath));
             Assert.True(new FileInfo(outputPath).Length > 0);
+            Assert.True(File.Exists(Path.ChangeExtension(outputPath, ".ldx")));
         }
         finally
         {
@@ -90,6 +91,7 @@ public sealed class CliApplicationTests
 
             Assert.Equal(0, exitCode);
             Assert.Equal(2, Directory.GetFiles(outputDirectory, "*.ld").Length);
+            Assert.Equal(2, Directory.GetFiles(outputDirectory, "*.ldx").Length);
         }
         finally
         {

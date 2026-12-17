@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using RaceRoomTelemetry.Cli.Storage;
 
 namespace RaceRoomTelemetry.Cli.Export;
@@ -56,25 +58,144 @@ public static class MotecLdExporter
         var header = CreateHeader(session, stint, channels.Count, out var dataPointer);
         var eventMetadata = CreateEventMetadata(session, stint);
         var channelMetadata = CreateChannelMetadata(channels, dataPointer, stint.SampleFrequencyHz);
+        var lapMetadata = CreateLapMetadata(samples);
 
         var fullOutputPath = Path.GetFullPath(outputPath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutputPath)!);
-        using var stream = new FileStream(fullOutputPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        stream.Write(header);
-        stream.Position = EventPointer;
-        stream.Write(eventMetadata);
-        stream.Position = ChannelMetadataPointer;
-        stream.Write(channelMetadata);
-        stream.Position = dataPointer;
-
-        using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
-        foreach (var channel in channels)
+        using (var stream = new FileStream(fullOutputPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            foreach (var value in channel.Values)
+            stream.Write(header);
+            stream.Position = EventPointer;
+            stream.Write(eventMetadata);
+            stream.Position = ChannelMetadataPointer;
+            stream.Write(channelMetadata);
+            stream.Position = dataPointer;
+
+            using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+            foreach (var channel in channels)
             {
-                writer.Write(value);
+                foreach (var value in channel.Values)
+                {
+                    writer.Write(value);
+                }
             }
         }
+
+        File.WriteAllBytes(Path.ChangeExtension(fullOutputPath, ".ldx"), lapMetadata);
+    }
+
+    private static byte[] CreateLapMetadata(IReadOnlyList<TelemetrySample> samples)
+    {
+        var lapEndTimes = new List<double>();
+        int? previousCompletedLaps = GetCompletedLaps(samples[0]);
+
+        for (var index = 1; index < samples.Count; index++)
+        {
+            var completedLaps = GetCompletedLaps(samples[index]);
+            if (previousCompletedLaps is { } previous &&
+                completedLaps is { } current &&
+                current > previous)
+            {
+                lapEndTimes.Add(samples[index].ElapsedSeconds - samples[0].ElapsedSeconds);
+            }
+
+            previousCompletedLaps = completedLaps;
+        }
+
+        if (lapEndTimes.Count == 0)
+        {
+            lapEndTimes.Add(samples[^1].ElapsedSeconds - samples[0].ElapsedSeconds);
+        }
+
+        var fastestLapIndex = 0;
+        var fastestLapSeconds = double.PositiveInfinity;
+        var previousLapEnd = 0d;
+        for (var index = 0; index < lapEndTimes.Count; index++)
+        {
+            var lapSeconds = lapEndTimes[index] - previousLapEnd;
+            if (lapSeconds < fastestLapSeconds)
+            {
+                fastestLapSeconds = lapSeconds;
+                fastestLapIndex = index;
+            }
+
+            previousLapEnd = lapEndTimes[index];
+        }
+
+        var markerGroup = new XElement(
+            "MarkerGroup",
+            new XAttribute("Name", "Beacons"),
+            new XAttribute("Index", "3"),
+            lapEndTimes.Select((time, index) =>
+                new XElement(
+                    "Marker",
+                    new XAttribute("Version", "100"),
+                    new XAttribute("ClassName", "BCN"),
+                    new XAttribute("Name", $"Manual.{index + 1}"),
+                    new XAttribute("Flags", "77"),
+                    new XAttribute(
+                        "Time",
+                        checked((long)Math.Round(
+                            time * 1_000_000,
+                            MidpointRounding.AwayFromZero))))));
+        var details = new XElement(
+            "Details",
+            new XElement(
+                "String",
+                new XAttribute("Id", "Total Laps"),
+                new XAttribute("Value", lapEndTimes.Count)),
+            new XElement(
+                "String",
+                new XAttribute("Id", "Fastest Time"),
+                new XAttribute("Value", FormatLapTime(fastestLapSeconds))),
+            new XElement(
+                "String",
+                new XAttribute("Id", "Fastest Lap"),
+                new XAttribute("Value", fastestLapIndex + 1)));
+        var document = new XDocument(
+            new XDeclaration("1.0", "utf-8", null),
+            new XElement(
+                "LDXFile",
+                new XAttribute("Locale", "Spanish_Spain.1252"),
+                new XAttribute("DefaultLocale", "C"),
+                new XAttribute("Version", "1.6"),
+                new XElement(
+                    "Layers",
+                    new XElement(
+                        "Layer",
+                        new XElement("MarkerBlock", markerGroup),
+                        new XElement("RangeBlock")),
+                    details)));
+
+        using var stream = new MemoryStream();
+        using (var writer = XmlWriter.Create(
+                   stream,
+                   new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true }))
+        {
+            document.Save(writer);
+        }
+
+        return stream.ToArray();
+    }
+
+    private static int? GetCompletedLaps(TelemetrySample sample)
+    {
+        var completedLaps = GetChannel(sample, "CompletedLaps");
+        return completedLaps is { } value &&
+               value >= 0 &&
+               value <= int.MaxValue &&
+               Math.Truncate(value) == value
+            ? (int)value
+            : null;
+    }
+
+    private static string FormatLapTime(double seconds)
+    {
+        var totalMilliseconds = checked((long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero));
+        var minutes = totalMilliseconds / 60_000;
+        var secondsPart = totalMilliseconds % 60_000 / 1000;
+        var milliseconds = totalMilliseconds % 1000;
+        return FormattableString.Invariant($"{minutes}:{secondsPart:D2}.{milliseconds:D3}");
     }
 
     private static List<ExportChannel> CreateChannels(

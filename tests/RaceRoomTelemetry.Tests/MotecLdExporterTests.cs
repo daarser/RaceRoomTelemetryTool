@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Xml.Linq;
 using RaceRoomTelemetry.Cli.Export;
 using RaceRoomTelemetry.Cli.Storage;
 
@@ -65,6 +66,12 @@ public sealed class MotecLdExporterTests
             if (File.Exists(outputPath))
             {
                 File.Delete(outputPath);
+            }
+
+            var metadataPath = Path.ChangeExtension(outputPath, ".ldx");
+            if (File.Exists(metadataPath))
+            {
+                File.Delete(metadataPath);
             }
         }
     }
@@ -181,6 +188,72 @@ public sealed class MotecLdExporterTests
             {
                 File.Delete(outputPath);
             }
+
+            var metadataPath = Path.ChangeExtension(outputPath, ".ldx");
+            if (File.Exists(metadataPath))
+            {
+                File.Delete(metadataPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void WriteCreatesLapBeaconsForCompletedLaps()
+    {
+        var outputPath = Path.Combine(Path.GetTempPath(), $"race-room-{Guid.NewGuid():N}.ld");
+        var session = new TelemetrySessionSummary(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            null,
+            "Test Track",
+            "Practice",
+            5);
+        var stint = new TelemetryStintSummary(
+            Guid.NewGuid(),
+            session.Id,
+            1,
+            session.StartedUtc,
+            null,
+            50,
+            5);
+        var samples = new[]
+        {
+            CreateLapSample(0, 0, 0),
+            CreateLapSample(1, 0.02, 0),
+            CreateLapSample(2, 0.04, 1),
+            CreateLapSample(3, 0.06, 1),
+            CreateLapSample(4, 0.08, 2)
+        };
+
+        try
+        {
+            MotecLdExporter.Write(outputPath, session, stint, samples);
+            var document = XDocument.Load(Path.ChangeExtension(outputPath, ".ldx"));
+            var markers = document.Descendants("Marker").ToArray();
+            var details = document.Descendants("String")
+                .ToDictionary(
+                    element => (string)element.Attribute("Id")!,
+                    element => (string)element.Attribute("Value")!);
+
+            Assert.Equal(2, markers.Length);
+            Assert.Equal("40000", (string?)markers[0].Attribute("Time"));
+            Assert.Equal("80000", (string?)markers[1].Attribute("Time"));
+            Assert.Equal("2", details["Total Laps"]);
+            Assert.Equal("0:00.040", details["Fastest Time"]);
+            Assert.Equal("1", details["Fastest Lap"]);
+        }
+        finally
+        {
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+
+            var metadataPath = Path.ChangeExtension(outputPath, ".ldx");
+            if (File.Exists(metadataPath))
+            {
+                File.Delete(metadataPath);
+            }
         }
     }
 
@@ -204,6 +277,21 @@ public sealed class MotecLdExporterTests
             10,
             20,
             30);
+    }
+
+    private static TelemetrySample CreateLapSample(
+        long sequence,
+        double elapsedSeconds,
+        double completedLaps)
+    {
+        return CreateSample(sequence, elapsedSeconds) with
+        {
+            Channels = new Dictionary<string, double?>
+            {
+                ["CompletedLaps"] = completedLaps,
+                ["LapDistance"] = elapsedSeconds * 100
+            }
+        };
     }
 
     private static uint ReadUInt32(byte[] data, int offset)
