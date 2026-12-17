@@ -10,9 +10,9 @@ public sealed class RaceRoomSessionStateTests
         var state = ActiveOnTrack();
 
         Assert.True(state.CanStartRecording);
-        Assert.False(state with { SessionPhase = 4 }.CanStartRecording);
-        Assert.False(state with { PlayerInGarage = 1 }.CanStartRecording);
-        Assert.False(state with { InPitlane = 1 }.CanStartRecording);
+        Assert.False((state with { SessionPhase = 4 }).CanStartRecording);
+        Assert.False((state with { PlayerInGarage = 1 }).CanStartRecording);
+        Assert.False((state with { InPitlane = 1 }).CanStartRecording);
     }
 
     [Fact]
@@ -20,11 +20,11 @@ public sealed class RaceRoomSessionStateTests
     {
         var state = ActiveOnTrack();
 
-        Assert.False(state with { GamePaused = 1 }.CanStartRecording);
-        Assert.False(state with { GameInMenus = 1 }.CanStartRecording);
-        Assert.False(state with { GameInReplay = 1 }.CanStartRecording);
-        Assert.False(state with { SessionType = -1 }.CanStartRecording);
-        Assert.False(state with { ControlType = 1 }.CanStartRecording);
+        Assert.False((state with { GamePaused = 1 }).CanStartRecording);
+        Assert.False((state with { GameInMenus = 1 }).CanStartRecording);
+        Assert.False((state with { GameInReplay = 1 }).CanStartRecording);
+        Assert.False((state with { SessionType = -1 }).CanStartRecording);
+        Assert.False((state with { ControlType = 1 }).CanStartRecording);
     }
 
     private static RaceRoomSessionState ActiveOnTrack()

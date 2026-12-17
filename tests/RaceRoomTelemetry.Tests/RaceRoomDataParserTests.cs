@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 using RaceRoomTelemetry.Cli.Telemetry;
+using R3E.Data;
 
 namespace RaceRoomTelemetry.Tests;
 
@@ -18,6 +20,13 @@ public sealed class RaceRoomDataParserTests
         WriteInt32(data, 796, 5);
         WriteInt32(data, 848, 0);
         WriteInt32(data, 1388, 0);
+        Encoding.UTF8.GetBytes("Test Driver").CopyTo(
+            data,
+            Marshal.OffsetOf<Shared>(nameof(Shared.PlayerName)).ToInt32());
+        var vehicleInfoOffset = Marshal.OffsetOf<Shared>(nameof(Shared.VehicleInfo)).ToInt32();
+        var modelIdOffset = vehicleInfoOffset +
+                            Marshal.OffsetOf<DriverInfo>(nameof(DriverInfo.ModelId)).ToInt32();
+        WriteInt32(data, modelIdOffset, 252);
         WriteDouble(data, 48, 123.5);
         WriteDouble(data, 56, 1000.25);
         WriteDouble(data, 64, 2.5);
@@ -40,7 +49,13 @@ public sealed class RaceRoomDataParserTests
         Assert.Equal("Grand Prix", frame.Metadata.LayoutName);
         Assert.Equal(12, frame.Metadata.TrackId);
         Assert.Equal(3, frame.Metadata.LayoutId);
+        Assert.Equal("Test Track", frame.Metadata.SessionName);
+        Assert.Equal("Practice", frame.Metadata.SessionType);
+        Assert.Equal("Test Driver", frame.Metadata.DriverName);
+        Assert.Equal("Aquila CR1 Sports GT", frame.Metadata.CarName);
         Assert.True(frame.SessionState.CanStartRecording);
+        Assert.True(frame.Telemetry.Channels.Count > 100);
+        Assert.Equal(123.5, frame.Telemetry.Channels["Player.GameSimulationTime"]);
         Assert.Equal(123.5, frame.Telemetry.SimulationTimeSeconds!.Value);
         Assert.Equal(50, frame.Telemetry.SpeedMetersPerSecond!.Value);
         Assert.Equal(60, frame.Telemetry.EngineRpm!.Value, precision: 4);

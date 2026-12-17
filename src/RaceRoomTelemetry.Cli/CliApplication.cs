@@ -20,7 +20,7 @@ internal static class CliApplication
         var allowedOptions = command switch
         {
             "record" or "sessions" => new[] { "--database" },
-            "export" => new[] { "--database", "--session", "--output" },
+            "export" => new[] { "--database", "--session", "--stint", "--output" },
             _ => Array.Empty<string>()
         };
         Dictionary<string, string> options;
@@ -91,7 +91,7 @@ internal static class CliApplication
 
         try
         {
-            await TelemetryRecorder.RecordAsync(source, databasePath, cancellationSource.Token);
+            await TelemetryRecorder.RecordAsync(source, databasePath, 50, cancellationSource.Token);
             return 0;
         }
         catch (NotSupportedException exception)
@@ -129,7 +129,7 @@ internal static class CliApplication
         foreach (var session in sessions)
         {
             Console.WriteLine(
-                $"{session.Id}  {session.StartedUtc:O}  {session.TrackName} / {session.LayoutName}  {session.SampleCount} samples");
+                $"{session.Id}  {session.StartedUtc:O}  {session.DriverName}  {session.SessionType}  {session.TrackName} / {session.LayoutName}  {session.CarName}  {session.StintCount} stints  {session.SampleCount} samples");
         }
 
         return 0;
@@ -139,19 +139,35 @@ internal static class CliApplication
         string databasePath,
         IReadOnlyDictionary<string, string> options)
     {
-        if (!options.TryGetValue("--session", out var sessionValue) ||
-            !Guid.TryParse(sessionValue, out var sessionId))
+        var exportStint = options.TryGetValue("--stint", out var stintValue);
+        var exportSession = options.TryGetValue("--session", out var sessionValue);
+        if (exportStint == exportSession)
         {
-            Console.Error.WriteLine("Export requires a valid --session ID.");
+            Console.Error.WriteLine("Export requires exactly one of --session or --stint.");
             PrintUsage();
             return 2;
         }
 
         if (!options.TryGetValue("--output", out var outputPath) ||
-            !string.Equals(Path.GetExtension(outputPath), ".ld", StringComparison.OrdinalIgnoreCase))
+            (exportStint &&
+             !string.Equals(Path.GetExtension(outputPath), ".ld", StringComparison.OrdinalIgnoreCase)))
         {
-            Console.Error.WriteLine("Export requires an --output path ending in .ld.");
+            Console.Error.WriteLine(exportStint
+                ? "Exporting one stint requires an --output path ending in .ld."
+                : "Exporting a session requires an --output directory.");
             PrintUsage();
+            return 2;
+        }
+
+        if (exportStint && !Guid.TryParse(stintValue, out _))
+        {
+            Console.Error.WriteLine("Export requires a valid --stint ID.");
+            return 2;
+        }
+
+        if (exportSession && !Guid.TryParse(sessionValue, out _))
+        {
+            Console.Error.WriteLine("Export requires a valid --session ID.");
             return 2;
         }
 
@@ -161,30 +177,74 @@ internal static class CliApplication
             return 4;
         }
 
-        var fullDatabasePath = Path.GetFullPath(databasePath);
-        var fullOutputPath = Path.GetFullPath(outputPath);
-        var pathComparison = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        if (string.Equals(fullDatabasePath, fullOutputPath, pathComparison))
+        await using var store = await TelemetryStore.OpenAsync(databasePath);
+
+        if (exportStint)
         {
-            Console.Error.WriteLine("The output path must not overwrite the database.");
-            return 2;
+            var stint = await store.GetStintAsync(Guid.Parse(stintValue!));
+            if (stint is null)
+            {
+                Console.Error.WriteLine($"Stint not found: {stintValue}");
+                return 4;
+            }
+
+            var session = (await store.ListSessionsAsync())
+                .FirstOrDefault(candidate => candidate.Id == stint.SessionId);
+            if (session is null)
+            {
+                Console.Error.WriteLine($"Session not found for stint: {stintValue}");
+                return 4;
+            }
+
+            return await ExportStintAsync(store, session, stint, outputPath);
         }
 
-        await using var store = await TelemetryStore.OpenAsync(databasePath);
-        var session = (await store.ListSessionsAsync())
+        var sessionId = Guid.Parse(sessionValue!);
+        var selectedSession = (await store.ListSessionsAsync())
             .FirstOrDefault(candidate => candidate.Id == sessionId);
-        if (session is null)
+        if (selectedSession is null)
         {
             Console.Error.WriteLine($"Session not found: {sessionId}");
             return 4;
         }
 
-        var samples = await store.ReadSamplesAsync(sessionId);
+        var stints = await store.ListStintsAsync(sessionId);
+        if (stints.Count == 0)
+        {
+            Console.Error.WriteLine($"Session has no recorded stints: {sessionId}");
+            return 4;
+        }
+
+        if (File.Exists(outputPath))
+        {
+            Console.Error.WriteLine("The session export output path must be a directory, not a file.");
+            return 2;
+        }
+
+        Directory.CreateDirectory(outputPath);
+        foreach (var stint in stints)
+        {
+            var outputFile = CreateUniqueExportPath(outputPath, selectedSession, stint);
+            var exitCode = await ExportStintAsync(store, selectedSession, stint, outputFile);
+            if (exitCode != 0)
+            {
+                return exitCode;
+            }
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> ExportStintAsync(
+        TelemetryStore store,
+        TelemetrySessionSummary session,
+        TelemetryStintSummary stint,
+        string outputPath)
+    {
+        var samples = await store.ReadSamplesAsync(stint.Id);
         try
         {
-            MotecLdExporter.Write(outputPath, session, samples);
+            MotecLdExporter.Write(outputPath, session, stint, samples);
         }
         catch (InvalidDataException exception)
         {
@@ -198,8 +258,40 @@ internal static class CliApplication
             return 5;
         }
 
-        Console.WriteLine($"Exported {samples.Count} samples to {fullOutputPath}.");
+        Console.WriteLine($"Exported stint {stint.StintNumber} ({samples.Count} samples) to {Path.GetFullPath(outputPath)}.");
         return 0;
+    }
+
+    private static string CreateUniqueExportPath(
+        string directory,
+        TelemetrySessionSummary session,
+        TelemetryStintSummary stint)
+    {
+        var baseName = string.Join(
+            "_",
+            new[]
+            {
+                session.StartedUtc.ToLocalTime().ToString("yyyyMMdd_HHmmss"),
+                session.TrackName,
+                session.CarName,
+                $"Stint_{stint.StintNumber:D2}"
+            }.Select(SanitizeFileName));
+        var path = Path.Combine(directory, $"{baseName}.ld");
+        var suffix = 1;
+        while (File.Exists(path))
+        {
+            path = Path.Combine(directory, $"{baseName}_{suffix++}.ld");
+        }
+
+        return path;
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        var invalidCharacters = Path.GetInvalidFileNameChars().ToHashSet();
+        var sanitized = string.Concat(value.Select(character =>
+            invalidCharacters.Contains(character) ? '_' : character));
+        return string.IsNullOrWhiteSpace(sanitized) ? "Unknown" : sanitized.Trim();
     }
 
     private static Dictionary<string, string> ParseOptions(string[] args, IReadOnlyCollection<string> allowedOptions)
@@ -250,7 +342,8 @@ internal static class CliApplication
             Commands:
               record [--database <path>]  Record RaceRoom telemetry at a 50 Hz target.
               sessions [--database <path>]  List recorded sessions.
-              export [--database <path>] --session <id> --output <file.ld>
+              export [--database <path>] --session <id> --output <directory>
+              export [--database <path>] --stint <id> --output <file.ld>
 
             Press Ctrl+C to stop recording. The default database is telemetry.db.
             """);

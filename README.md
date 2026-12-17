@@ -1,25 +1,40 @@
 # RaceRoom Telemetry Tool
 
-C#/.NET 10 CLI for recording RaceRoom shared-memory telemetry on Windows. The project can be developed and built on Linux; the game integration itself requires Windows and RaceRoom running.
+C#/.NET 10 telemetry recorder for RaceRoom. The solution includes a CLI and a simple Avalonia desktop application. Develop and build on Linux; live RaceRoom capture requires Windows.
 
-## Commands
+## Desktop application
+
+```text
+dotnet run --project src/RaceRoomTelemetry.App
+```
+
+The window provides recording controls, a remembered auto-start option, 20/50 Hz sampling selection, a car-name filter, and a session/stint tree. Select a stint to export one `.ld`, or a session to export one file per stint. Use **Seleccionar...** to choose and remember the export folder. The 200 Hz option is omitted until it can be verified against RaceRoom's actual shared-memory update rate.
+
+## CLI
 
 ```text
 dotnet run --project src/RaceRoomTelemetry.Cli -- record [--database telemetry.db]
 dotnet run --project src/RaceRoomTelemetry.Cli -- sessions [--database telemetry.db]
-dotnet run --project src/RaceRoomTelemetry.Cli -- export --session <id> --output session.ld [--database telemetry.db]
+dotnet run --project src/RaceRoomTelemetry.Cli -- export --stint <id> --output stint.ld [--database telemetry.db]
+dotnet run --project src/RaceRoomTelemetry.Cli -- export --session <id> --output <directory> [--database telemetry.db]
 ```
 
-Recording waits until RaceRoom reports an active (green) session and the player has left the garage and pit lane. While waiting it does not open or write to the database. It then polls at a 20 ms target interval (50 Hz), recording available samples without interpolation. Press Ctrl+C to stop waiting or recording. Session metadata and samples are stored in SQLite.
+Recording waits for a green session and for the player to leave the garage and pit lane before creating database rows. A session can contain multiple stints; each stint starts when the player leaves the pits and ends on pit entry. A checkered session ends after the current stint returns to the pits. Ctrl+C stops the CLI recorder.
 
-The shared-memory reader currently supports RaceRoom API version 3.6. Its layout is based on the public [RaceRoom shared-memory API sample](https://github.com/kwstudios-sweden/r3e-api).
+## Storage and telemetry
 
-MoTeC `.ld` export reads a selected session directly from SQLite; it does not create an intermediate CSV. The exporter writes the channels currently captured by this tool at 50 Hz, resampling by holding the most recent value; it does not recreate every channel in the reference log. Validate generated output in MoTeC i2 on Windows before relying on it for analysis.
+SQLite schema version 2 relates `sessions` to `stints` (one-to-many), with `samples` linked to a stint. Existing databases are migrated in place: each prior session becomes one legacy stint and its samples are preserved. Session metadata includes driver, event/track, session type, and car.
 
-## Build and test
+Common channels remain typed sample columns for querying and MoTeC export. Each sample also stores all numeric scalar fields exposed by the RaceRoom v3.6 shared-memory layout in `channels_json`; this lets the schema retain new channel values without adding a database column for each API update. Driver/opponent arrays are not recorded; the capture is for the player's car.
+
+MoTeC export emits a separate `.ld` per stint, includes the captured RaceRoom channels plus lap number and lap distance, and uses the stint's selected sampling rate. Validate files in MoTeC i2 on Windows before relying on them for analysis.
+
+The shared-memory structure is based on the public-domain [RaceRoom API sample](https://github.com/kwstudios-sweden/r3e-api). Car names are resolved using the public-domain [RaceRoom car catalog](https://github.com/kwstudios-sweden/r3e-spectator-overlay).
+
+## Build, test, and publish
 
 ```text
 dotnet build RaceRoomTelemetryTool.sln
 dotnet test RaceRoomTelemetryTool.sln
-dotnet publish src/RaceRoomTelemetry.Cli -c Release -r win-x64 --self-contained
+dotnet publish src/RaceRoomTelemetry.App -c Release -r win-x64 --self-contained
 ```

@@ -18,6 +18,14 @@ public sealed class MotecLdExporterTests
             "Nürburgring",
             "Grand Prix",
             2);
+        var stint = new TelemetryStintSummary(
+            Guid.NewGuid(),
+            session.Id,
+            1,
+            session.StartedUtc,
+            DateTimeOffset.UtcNow.AddSeconds(1),
+            50,
+            2);
         var samples = new[]
         {
             CreateSample(0, 0),
@@ -26,7 +34,7 @@ public sealed class MotecLdExporterTests
 
         try
         {
-            MotecLdExporter.Write(outputPath, session, samples);
+            MotecLdExporter.Write(outputPath, session, stint, samples);
             var file = File.ReadAllBytes(outputPath);
 
             var metadataPointer = ReadUInt32(file, 8);
@@ -72,12 +80,108 @@ public sealed class MotecLdExporterTests
             "Test Track",
             "Grand Prix",
             2);
+        var stint = new TelemetryStintSummary(
+            Guid.NewGuid(),
+            session.Id,
+            1,
+            session.StartedUtc,
+            null,
+            50,
+            2);
 
         Assert.Throws<InvalidDataException>(() => MotecLdExporter.Write(
             outputPath,
             session,
+            stint,
             new[] { CreateSample(0, 1), CreateSample(1, 1) }));
         Assert.False(File.Exists(outputPath));
+    }
+
+    [Fact]
+    public void WriteExportsAllRaceRoomChannelsAndUsesStintFrequency()
+    {
+        var outputPath = Path.Combine(Path.GetTempPath(), $"race-room-{Guid.NewGuid():N}.ld");
+        var session = new TelemetrySessionSummary(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            null,
+            "Test Track",
+            "Practice",
+            2);
+        var stint = new TelemetryStintSummary(
+            Guid.NewGuid(),
+            session.Id,
+            2,
+            session.StartedUtc.AddSeconds(5),
+            null,
+            20,
+            2);
+        var samples = new[]
+        {
+            CreateSample(0, 0) with
+            {
+                Channels = new Dictionary<string, double?>
+                {
+                    ["CompletedLaps"] = 2,
+                    ["LapDistance"] = 100
+                }
+            },
+            CreateSample(1, 0.05) with
+            {
+                Channels = new Dictionary<string, double?>
+                {
+                    ["CompletedLaps"] = 2,
+                    ["LapDistance"] = 101,
+                    ["Player.TireLoad.FrontLeft"] = 455
+                }
+            }
+        };
+
+        try
+        {
+            MotecLdExporter.Write(outputPath, session, stint, samples);
+            var file = File.ReadAllBytes(outputPath);
+            var firstChannel = ReadChannel(file, ReadUInt32(file, 8));
+            Assert.Equal(19u, ReadUInt32(file, 86));
+            Assert.Equal((ushort)20, ReadUInt16(file, (int)ReadUInt32(file, 8) + 22));
+
+            var channelPointer = firstChannel.NextPointer;
+            ParsedChannel? lapNumber = null;
+            ParsedChannel? lapDistance = null;
+            ParsedChannel? tireLoad = null;
+            while (channelPointer != 0)
+            {
+                var channel = ReadChannel(file, channelPointer);
+                if (channel.Name == "Lap Number")
+                {
+                    lapNumber = channel;
+                }
+                else if (channel.Name == "Lap Distance")
+                {
+                    lapDistance = channel;
+                }
+                else if (channel.Name == "Player TireLoad FrontLeft")
+                {
+                    tireLoad = channel;
+                }
+
+                channelPointer = channel.NextPointer;
+            }
+
+            Assert.NotNull(lapNumber);
+            Assert.Equal(3f, ReadSingle(file, (int)lapNumber!.DataPointer));
+            Assert.NotNull(lapDistance);
+            Assert.Equal(100f, ReadSingle(file, (int)lapDistance!.DataPointer));
+            Assert.NotNull(tireLoad);
+            Assert.Equal(455f, ReadSingle(file, (int)tireLoad!.DataPointer + sizeof(float)));
+        }
+        finally
+        {
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
+        }
     }
 
     private static TelemetrySample CreateSample(long sequence, double elapsedSeconds)

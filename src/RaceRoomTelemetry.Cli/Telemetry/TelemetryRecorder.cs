@@ -1,71 +1,168 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using RaceRoomTelemetry.Cli.Storage;
 
 namespace RaceRoomTelemetry.Cli.Telemetry;
 
-internal static class TelemetryRecorder
+public static class TelemetryRecorder
 {
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(20);
-
+    [SupportedOSPlatform("windows")]
     public static async Task RecordAsync(
-        RaceRoomSharedMemorySource source,
         string databasePath,
-        CancellationToken cancellationToken)
+        int sampleFrequencyHz,
+        CancellationToken cancellationToken,
+        Action<string>? statusCallback = null)
     {
-        Console.WriteLine("Waiting for the session to go green and the player to leave the pits...");
-        using var timer = new PeriodicTimer(SampleInterval);
-        RaceRoomFrame firstFrame;
-        while (true)
+        if (sampleFrequencyHz is not (20 or 50))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            firstFrame = source.ReadFrame();
-            if (firstFrame.SessionState.CanStartRecording)
-            {
-                break;
-            }
-
-            await timer.WaitForNextTickAsync(cancellationToken);
+            throw new ArgumentOutOfRangeException(
+                nameof(sampleFrequencyHz),
+                "RaceRoom recording currently supports 20 Hz and 50 Hz.");
         }
 
-        await using var store = await TelemetryStore.OpenAsync(databasePath, cancellationToken);
-        var session = new TelemetrySession(
-            Guid.NewGuid(),
-            DateTimeOffset.UtcNow,
-            firstFrame.Metadata.TrackName,
-            firstFrame.Metadata.TrackId,
-            firstFrame.Metadata.LayoutName,
-            firstFrame.Metadata.LayoutId);
-        await store.CreateSessionAsync(session, cancellationToken);
+        using var source = RaceRoomSharedMemorySource.Open();
+        await RecordAsync(source, databasePath, sampleFrequencyHz, cancellationToken, statusCallback);
+    }
 
-        Console.WriteLine($"Recording session {session.Id} on {session.TrackName} / {session.LayoutName}.");
-        Console.WriteLine("Target sample interval: 20 ms (50 Hz). Press Ctrl+C to stop.");
+    internal static async Task RecordAsync(
+        RaceRoomSharedMemorySource source,
+        string databasePath,
+        int sampleFrequencyHz,
+        CancellationToken cancellationToken,
+        Action<string>? statusCallback = null)
+    {
+        void Report(string message)
+        {
+            Console.WriteLine(message);
+            statusCallback?.Invoke(message);
+        }
 
-        var stopwatch = Stopwatch.StartNew();
+        var sampleInterval = TimeSpan.FromSeconds(1d / sampleFrequencyHz);
+        using var timer = new PeriodicTimer(sampleInterval);
+        TelemetryStore? store = null;
+        TelemetrySession? session = null;
+        TelemetryStint? stint = null;
+        var nextStintNumber = 1;
         long sequence = 0;
-        using var recordingTimer = new PeriodicTimer(SampleInterval);
+        Stopwatch? stintTimer = null;
+
+        Report("Waiting for the session to go green and the player to leave the pits...");
 
         try
         {
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var frame = sequence == 0 ? firstFrame : source.ReadFrame();
-                var sample = CreateSample(sequence, stopwatch.Elapsed.TotalSeconds, frame.Telemetry);
-                await store.AppendSampleAsync(session.Id, sample, cancellationToken);
-                sequence++;
+                var frame = source.ReadFrame();
 
-                if (sequence % 50 == 0)
+                if (stint is not null && frame.SessionState.IsInPits)
                 {
-                    Console.WriteLine($"{sequence} samples recorded.");
+                    await store!.FinishStintAsync(stint.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+                    Report($"Stint {stint.StintNumber} finished ({sequence} samples).");
+                    stint = null;
+                    stintTimer = null;
+
+                    if (frame.SessionState.IsCheckered)
+                    {
+                        await store.FinishSessionAsync(session!.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+                        session = null;
+                        nextStintNumber = 1;
+                    }
                 }
 
-                await recordingTimer.WaitForNextTickAsync(cancellationToken);
+                if (stint is null)
+                {
+                    if (session is not null && !BelongsToSameSession(session, frame.Metadata))
+                    {
+                        await store!.FinishSessionAsync(
+                            session.Id,
+                            DateTimeOffset.UtcNow,
+                            CancellationToken.None);
+                        session = null;
+                        nextStintNumber = 1;
+                    }
+
+                    if (frame.SessionState.CanStartRecording)
+                    {
+                        store ??= await TelemetryStore.OpenAsync(databasePath, cancellationToken);
+                        if (session is null)
+                        {
+                            session = CreateSession(frame.Metadata);
+                            await store.CreateSessionAsync(session, cancellationToken);
+                            Report(
+                                $"Recording {session.SessionType} on {session.TrackName} for {session.DriverName} in {session.CarName}.");
+                        }
+
+                        stint = new TelemetryStint(
+                            Guid.NewGuid(),
+                            session.Id,
+                            nextStintNumber++,
+                            DateTimeOffset.UtcNow,
+                            sampleFrequencyHz);
+                        await store.CreateStintAsync(stint, cancellationToken);
+                        sequence = 0;
+                        stintTimer = Stopwatch.StartNew();
+                        Report($"Stint {stint.StintNumber} started at {sampleFrequencyHz} Hz.");
+                    }
+                }
+
+                if (stint is not null && !frame.SessionState.IsInPits)
+                {
+                    var sample = CreateSample(sequence, stintTimer!.Elapsed.TotalSeconds, frame.Telemetry);
+                    await store!.AppendSampleAsync(stint.Id, sample, cancellationToken);
+                    sequence++;
+                }
+
+                await timer.WaitForNextTickAsync(cancellationToken);
             }
         }
         finally
         {
-            await store.FinishSessionAsync(session.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+            if (stint is not null && store is not null)
+            {
+                await store.FinishStintAsync(stint.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+            }
+
+            if (session is not null && store is not null)
+            {
+                await store.FinishSessionAsync(session.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+            }
+
+            if (store is not null)
+            {
+                await store.DisposeAsync();
+            }
         }
+    }
+
+    private static TelemetrySession CreateSession(RaceRoomMetadata metadata)
+    {
+        return new TelemetrySession(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            metadata.TrackName,
+            metadata.TrackId,
+            metadata.LayoutName,
+            metadata.LayoutId,
+            metadata.DriverName,
+            metadata.SessionName,
+            metadata.SessionType,
+            metadata.SessionTypeId,
+            metadata.SessionIteration,
+            metadata.EventIndex,
+            metadata.CarName,
+            metadata.CarModelId,
+            metadata.ApiMajorVersion,
+            metadata.ApiMinorVersion);
+    }
+
+    private static bool BelongsToSameSession(TelemetrySession session, RaceRoomMetadata metadata)
+    {
+        return session.TrackId == metadata.TrackId &&
+               session.LayoutId == metadata.LayoutId &&
+               session.SessionTypeId == metadata.SessionTypeId &&
+               session.SessionIteration == metadata.SessionIteration &&
+               session.EventIndex == metadata.EventIndex;
     }
 
     private static TelemetrySample CreateSample(
@@ -90,6 +187,7 @@ internal static class TelemetryRecorder
             telemetry.FuelLiters,
             telemetry.PositionX,
             telemetry.PositionY,
-            telemetry.PositionZ);
+            telemetry.PositionZ,
+            telemetry.Channels);
     }
 }

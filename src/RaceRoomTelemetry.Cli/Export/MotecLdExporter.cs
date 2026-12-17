@@ -1,10 +1,11 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using RaceRoomTelemetry.Cli.Storage;
 
 namespace RaceRoomTelemetry.Cli.Export;
 
-internal static class MotecLdExporter
+public static class MotecLdExporter
 {
     // These offsets and channel records match the supplied ACTI-exported reference log.
     private const int HeaderSize = 1890;
@@ -12,8 +13,6 @@ internal static class MotecLdExporter
     private const int ChannelMetadataPointer = 13384;
     private const int ChannelHeaderSize = 116;
     private const int ChannelDataGap = 100;
-    private const ushort SampleFrequency = 50;
-
     private static readonly ChannelDefinition[] ChannelDefinitions =
     [
         new("Ground Speed", "Gnd Spd", "km/h", sample => Scale(sample.SpeedMetersPerSecond, 3.6)),
@@ -29,12 +28,17 @@ internal static class MotecLdExporter
         new("Fuel Level", "Fuel", "l", sample => sample.FuelLiters),
         new("Car Coord X", "CarCrdX", "m", sample => sample.PositionX),
         new("Car Coord Y", "CarCrdY", "m", sample => sample.PositionY),
-        new("Car Coord Z", "CarCrdZ", "m", sample => sample.PositionZ)
+        new("Car Coord Z", "CarCrdZ", "m", sample => sample.PositionZ),
+        new("Lap Number", "LapNo", "", sample => GetChannel(sample, "CompletedLaps") is { } lap
+            ? lap + 1
+            : null),
+        new("Lap Distance", "LapDist", "m", sample => GetChannel(sample, "LapDistance"))
     ];
 
     public static void Write(
         string outputPath,
         TelemetrySessionSummary session,
+        TelemetryStintSummary stint,
         IReadOnlyList<TelemetrySample> samples)
     {
         if (samples.Count < 2)
@@ -43,15 +47,15 @@ internal static class MotecLdExporter
         }
 
         ValidateSampleTimes(samples);
-        var channels = CreateChannels(samples);
+        var channels = CreateChannels(samples, stint.SampleFrequencyHz);
         if (channels.Count == 0)
         {
             throw new InvalidDataException("The selected session contains no exportable telemetry channels.");
         }
 
-        var header = CreateHeader(session, channels.Count, out var dataPointer);
-        var eventMetadata = CreateEventMetadata(session);
-        var channelMetadata = CreateChannelMetadata(channels, dataPointer);
+        var header = CreateHeader(session, stint, channels.Count, out var dataPointer);
+        var eventMetadata = CreateEventMetadata(session, stint);
+        var channelMetadata = CreateChannelMetadata(channels, dataPointer, stint.SampleFrequencyHz);
 
         var fullOutputPath = Path.GetFullPath(outputPath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutputPath)!);
@@ -73,10 +77,22 @@ internal static class MotecLdExporter
         }
     }
 
-    private static List<ExportChannel> CreateChannels(IReadOnlyList<TelemetrySample> samples)
+    private static List<ExportChannel> CreateChannels(
+        IReadOnlyList<TelemetrySample> samples,
+        int sampleFrequencyHz)
     {
         var channels = new List<ExportChannel>();
-        foreach (var definition in ChannelDefinitions)
+        var definitions = ChannelDefinitions.Concat(
+            samples
+                .SelectMany(sample =>
+                    sample.Channels is { } sampleChannels
+                        ? sampleChannels.Keys
+                        : Enumerable.Empty<string>())
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .Select(CreateApiChannelDefinition));
+
+        foreach (var definition in definitions)
         {
             if (!samples.Any(sample => IsFinite(definition.Value(sample))))
             {
@@ -89,7 +105,7 @@ internal static class MotecLdExporter
                 throw new InvalidDataException("Telemetry duration must be finite and greater than zero.");
             }
 
-            var sampleCountValue = Math.Floor(duration * SampleFrequency + 1e-9) + 1;
+            var sampleCountValue = Math.Floor(duration * sampleFrequencyHz + 1e-9) + 1;
             if (!double.IsFinite(sampleCountValue) || sampleCountValue > int.MaxValue)
             {
                 throw new InvalidDataException("The selected session is too long to export.");
@@ -102,7 +118,7 @@ internal static class MotecLdExporter
 
             for (var index = 0; index < sampleCount; index++)
             {
-                var targetTime = samples[0].ElapsedSeconds + (double)index / SampleFrequency;
+                var targetTime = samples[0].ElapsedSeconds + (double)index / sampleFrequencyHz;
                 while (sourceIndex < samples.Count && samples[sourceIndex].ElapsedSeconds <= targetTime)
                 {
                     var value = definition.Value(samples[sourceIndex]);
@@ -131,6 +147,7 @@ internal static class MotecLdExporter
 
     private static byte[] CreateHeader(
         TelemetrySessionSummary session,
+        TelemetryStintSummary stint,
         int channelCount,
         out uint dataPointer)
     {
@@ -142,7 +159,7 @@ internal static class MotecLdExporter
         }
 
         dataPointer = (uint)firstDataOffset;
-        var localStart = session.StartedUtc.ToLocalTime();
+        var localStart = stint.StartedUtc.ToLocalTime();
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
 
@@ -187,20 +204,26 @@ internal static class MotecLdExporter
         return header;
     }
 
-    private static byte[] CreateEventMetadata(TelemetrySessionSummary session)
+    private static byte[] CreateEventMetadata(
+        TelemetrySessionSummary session,
+        TelemetryStintSummary stint)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
         WriteFixedLatin1(writer, session.TrackName, 64);
         WriteFixedLatin1(writer, session.LayoutName, 64);
-        WriteFixedLatin1(writer, "Exported from RaceRoom Telemetry Tool", 1024);
+        WriteFixedLatin1(
+            writer,
+            $"RaceRoom Telemetry Tool - Stint {stint.StintNumber}",
+            1024);
         writer.Write((ushort)0);
         return stream.ToArray();
     }
 
     private static byte[] CreateChannelMetadata(
         IReadOnlyList<ExportChannel> channels,
-        uint firstDataPointer)
+        uint firstDataPointer,
+        int sampleFrequencyHz)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
@@ -220,7 +243,7 @@ internal static class MotecLdExporter
             writer.Write(checked((ushort)(0x2ee1 + index)));
             writer.Write((ushort)0x07);
             writer.Write((ushort)4);
-            writer.Write(SampleFrequency);
+            writer.Write(checked((ushort)sampleFrequencyHz));
             writer.Write((ushort)0);
             writer.Write((ushort)1);
             writer.Write((ushort)1);
@@ -259,6 +282,30 @@ internal static class MotecLdExporter
     private static double? Scale(double? value, double factor)
     {
         return value is { } number ? number * factor : null;
+    }
+
+    private static double? GetChannel(TelemetrySample sample, string name)
+    {
+        return sample.Channels?.TryGetValue(name, out var value) == true ? value : null;
+    }
+
+    private static ChannelDefinition CreateApiChannelDefinition(string key)
+    {
+        var cleanName = key.Replace('.', ' ');
+        var shortHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..4];
+        if (cleanName.Length > 27)
+        {
+            cleanName = $"{cleanName[..27]} {shortHash}";
+        }
+
+        var shortName = string.Concat(key.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+        shortName = $"{(shortName.Length > 3 ? shortName[..3] : shortName)}{shortHash}";
+
+        return new ChannelDefinition(
+            cleanName,
+            shortName,
+            "",
+            sample => GetChannel(sample, key));
     }
 
     private static bool IsFinite(double? value)
