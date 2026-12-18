@@ -36,8 +36,31 @@ public sealed class TelemetryStoreTests
             await using var store = await TelemetryStore.OpenAsync(databasePath);
             await store.CreateSessionAsync(session);
             await store.CreateStintAsync(stint);
-            await store.AppendSampleAsync(stint.Id, CreateSample(1, 0.02));
-            await store.AppendSampleAsync(stint.Id, CreateSample(0, 0));
+            await store.AppendSampleAsync(
+                stint.Id,
+                CreateSample(1, 0.02) with
+                {
+                    Channels = new Dictionary<string, double?>
+                    {
+                        ["CompletedLaps"] = 6,
+                        ["Player.TireSubtypeFront"] = 2,
+                        ["Player.TireSubtypeRear"] = 4,
+                        ["Player.TestChannel"] = 10
+                    }
+                });
+            await store.AppendSampleAsync(
+                stint.Id,
+                CreateSample(0, 0) with
+                {
+                    FuelLiters = 42.5,
+                    Channels = new Dictionary<string, double?>
+                    {
+                        ["CompletedLaps"] = 4,
+                        ["Player.TireSubtypeFront"] = 2,
+                        ["Player.TireSubtypeRear"] = 4,
+                        ["Player.TestChannel"] = 10
+                    }
+                });
             await store.FinishStintAsync(stint.Id, session.StartedUtc.AddSeconds(1));
             await store.FinishSessionAsync(session.Id, session.StartedUtc.AddSeconds(1));
 
@@ -55,7 +78,12 @@ public sealed class TelemetryStoreTests
             Assert.Equal(2, savedSession.SampleCount);
             Assert.Equal(1, savedSession.StintCount);
             Assert.NotNull(savedSession.EndedUtc);
-            Assert.Equal(stint.Id, Assert.Single(stints).Id);
+            var savedStint = Assert.Single(stints);
+            Assert.Equal(stint.Id, savedStint.Id);
+            Assert.Equal(2, savedStint.LapsDriven);
+            Assert.Equal(2, savedStint.TireSubtypeFront);
+            Assert.Equal(4, savedStint.TireSubtypeRear);
+            Assert.Equal(42.5, savedStint.StartingFuelLiters);
             Assert.Equal(new long[] { 0, 1 }, samples.Select(sample => sample.Sequence));
             Assert.Equal(72.5, samples[1].SpeedMetersPerSecond);
             Assert.Equal(4, samples[1].Gear);

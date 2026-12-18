@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -245,13 +246,44 @@ internal sealed class MainWindow : Window
             {
                 sessionNode.Items.Add(new TreeViewItem
                 {
-                    Header = $"Stint {stint.StintNumber} | {stint.SampleCount} muestras | {stint.SampleFrequencyHz} Hz",
+                    Header =
+                        $"Stint {stint.StintNumber} | {stint.LapsDriven?.ToString(CultureInfo.CurrentCulture) ?? "N/D"} vueltas" +
+                        $" | Neumático: N/D | Compuesto: {FormatTireCompound(stint.TireSubtypeFront, stint.TireSubtypeRear)}" +
+                        $" | Gasolina inicial: {stint.StartingFuelLiters?.ToString("F1", CultureInfo.CurrentCulture) ?? "N/D"} L" +
+                        $" | {stint.SampleFrequencyHz} Hz",
                     Tag = stint
                 });
             }
 
             _sessionsTree.Items.Add(sessionNode);
         }
+    }
+
+    private static string FormatTireCompound(int? front, int? rear)
+    {
+        var frontName = GetTireCompoundName(front);
+        var rearName = GetTireCompoundName(rear);
+        if (front is null && rear is null)
+        {
+            return "N/D";
+        }
+
+        return front == rear
+            ? frontName
+            : $"Del. {frontName} / Tras. {rearName}";
+    }
+
+    private static string GetTireCompoundName(int? subtype)
+    {
+        return subtype switch
+        {
+            0 => "Primario",
+            1 => "Alternativo",
+            2 => "Blando",
+            3 => "Medio",
+            4 => "Duro",
+            _ => "N/D"
+        };
     }
 
     private async Task ReloadSessionsAfterStintAsync()

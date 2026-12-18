@@ -69,4 +69,8 @@ public sealed record TelemetryStintSummary(
     DateTimeOffset StartedUtc,
     DateTimeOffset? EndedUtc,
     int SampleFrequencyHz,
-    long SampleCount);
+    long SampleCount,
+    int? LapsDriven = null,
+    int? TireSubtypeFront = null,
+    int? TireSubtypeRear = null,
+    double? StartingFuelLiters = null);

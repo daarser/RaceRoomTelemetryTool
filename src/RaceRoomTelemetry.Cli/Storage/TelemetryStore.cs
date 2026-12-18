@@ -7,6 +7,33 @@ namespace RaceRoomTelemetry.Cli.Storage;
 public sealed class TelemetryStore : IAsyncDisposable
 {
     private const int CurrentSchemaVersion = 2;
+    private const string StintSummaryQuery =
+        """
+        SELECT st.id, st.session_id, st.stint_number, st.started_utc,
+               st.ended_utc, st.sample_frequency_hz,
+               (SELECT COUNT(*) FROM samples AS sm WHERE sm.stint_id = st.id),
+               (SELECT MAX(CAST(json_extract(sm.channels_json, '$."CompletedLaps"') AS INTEGER))
+                       - MIN(CAST(json_extract(sm.channels_json, '$."CompletedLaps"') AS INTEGER))
+                FROM samples AS sm
+                WHERE sm.stint_id = st.id
+                  AND CAST(json_extract(sm.channels_json, '$."CompletedLaps"') AS INTEGER) >= 0),
+               (SELECT CAST(json_extract(sm.channels_json, '$."Player.TireSubtypeFront"') AS INTEGER)
+                FROM samples AS sm
+                WHERE sm.stint_id = st.id
+                ORDER BY sm.sequence
+                LIMIT 1),
+               (SELECT CAST(json_extract(sm.channels_json, '$."Player.TireSubtypeRear"') AS INTEGER)
+                FROM samples AS sm
+                WHERE sm.stint_id = st.id
+                ORDER BY sm.sequence
+                LIMIT 1),
+               (SELECT sm.fuel_l
+                FROM samples AS sm
+                WHERE sm.stint_id = st.id
+                ORDER BY sm.sequence
+                LIMIT 1)
+        FROM stints AS st
+        """;
 
     private static readonly Lazy<bool> SqliteProvider = new(() =>
     {
@@ -224,14 +251,9 @@ public sealed class TelemetryStore : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         await using var command = _connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT st.id, st.session_id, st.stint_number, st.started_utc,
-                   st.ended_utc, st.sample_frequency_hz, COUNT(sm.sequence)
-            FROM stints AS st
-            LEFT JOIN samples AS sm ON sm.stint_id = st.id
+        command.CommandText = $"""
+            {StintSummaryQuery}
             WHERE st.session_id = $session_id
-            GROUP BY st.id
             ORDER BY st.stint_number;
             """;
         command.Parameters.AddWithValue("$session_id", sessionId.ToString("D"));
@@ -247,7 +269,11 @@ public sealed class TelemetryStore : IAsyncDisposable
                 ParseTimestamp(reader.GetString(3)),
                 reader.IsDBNull(4) ? null : ParseTimestamp(reader.GetString(4)),
                 reader.GetInt32(5),
-                reader.GetInt64(6)));
+                reader.GetInt64(6),
+                ReadNullableInt32(reader, 7),
+                ReadNullableInt32(reader, 8),
+                ReadNullableInt32(reader, 9),
+                ReadNullableDouble(reader, 10)));
         }
 
         return stints;
@@ -258,12 +284,8 @@ public sealed class TelemetryStore : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         await using var command = _connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT st.id, st.session_id, st.stint_number, st.started_utc,
-                   st.ended_utc, st.sample_frequency_hz,
-                   (SELECT COUNT(*) FROM samples AS sm WHERE sm.stint_id = st.id)
-            FROM stints AS st
+        command.CommandText = $"""
+            {StintSummaryQuery}
             WHERE st.id = $stint_id;
             """;
         command.Parameters.AddWithValue("$stint_id", stintId.ToString("D"));
@@ -281,7 +303,11 @@ public sealed class TelemetryStore : IAsyncDisposable
             ParseTimestamp(reader.GetString(3)),
             reader.IsDBNull(4) ? null : ParseTimestamp(reader.GetString(4)),
             reader.GetInt32(5),
-            reader.GetInt64(6));
+            reader.GetInt64(6),
+            ReadNullableInt32(reader, 7),
+            ReadNullableInt32(reader, 8),
+            ReadNullableInt32(reader, 9),
+            ReadNullableDouble(reader, 10));
     }
 
     public async Task<IReadOnlyList<TelemetrySample>> ReadSamplesAsync(
