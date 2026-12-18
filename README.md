@@ -19,7 +19,7 @@ dotnet run --project src/RaceRoomTelemetry.Cli -- export --stint <id> --output s
 dotnet run --project src/RaceRoomTelemetry.Cli -- export --session <id> --output <directory> [--database telemetry.db]
 ```
 
-Recording waits for a green session and for the player to leave the garage and pit lane before creating database rows. A session can contain multiple stints; each stint starts when the player leaves the pits and ends on pit entry. A checkered session ends after the current stint returns to the pits. Ctrl+C stops the CLI recorder.
+Recording stays on standby and retries every two seconds if RaceRoom has not started yet. Once the shared memory is available, it waits for a green session and for the player to leave the garage and pit lane before creating database rows. A session can contain multiple stints; each stint starts when the player leaves the pits and ends on pit entry. A checkered session ends after the current stint returns to the pits. Ctrl+C stops the CLI recorder.
 
 ## Storage and telemetry
 

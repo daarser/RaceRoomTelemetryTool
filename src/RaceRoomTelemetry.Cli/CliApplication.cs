@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using RaceRoomTelemetry.Cli.Export;
 using RaceRoomTelemetry.Cli.Storage;
 using RaceRoomTelemetry.Cli.Telemetry;
@@ -60,25 +61,11 @@ internal static class CliApplication
             return 3;
         }
 
-        RaceRoomSharedMemorySource source;
-        try
-        {
-            source = RaceRoomSharedMemorySource.Open();
-        }
-        catch (RaceRoomNotRunningException exception)
-        {
-            Console.Error.WriteLine(exception.Message);
-            return 3;
-        }
-
-        using (source)
-        {
-            return await RecordFromSourceAsync(source, databasePath);
-        }
+        return await RecordUntilCancelledAsync(databasePath);
     }
 
-    private static async Task<int> RecordFromSourceAsync(
-        RaceRoomSharedMemorySource source,
+    [SupportedOSPlatform("windows")]
+    private static async Task<int> RecordUntilCancelledAsync(
         string databasePath)
     {
         using var cancellationSource = new CancellationTokenSource();
@@ -91,7 +78,7 @@ internal static class CliApplication
 
         try
         {
-            await TelemetryRecorder.RecordAsync(source, databasePath, 50, cancellationSource.Token);
+            await TelemetryRecorder.RecordAsync(databasePath, 50, cancellationSource.Token);
             return 0;
         }
         catch (NotSupportedException exception)

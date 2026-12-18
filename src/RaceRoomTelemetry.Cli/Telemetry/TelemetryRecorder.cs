@@ -6,6 +6,8 @@ namespace RaceRoomTelemetry.Cli.Telemetry;
 
 public static class TelemetryRecorder
 {
+    private static readonly TimeSpan SourceRetryInterval = TimeSpan.FromSeconds(10);
+
     [SupportedOSPlatform("windows")]
     public static async Task RecordAsync(
         string databasePath,
@@ -21,7 +23,11 @@ public static class TelemetryRecorder
                 "RaceRoom recording currently supports 20 Hz and 50 Hz.");
         }
 
-        using var source = RaceRoomSharedMemorySource.Open();
+        using var source = await WaitForRaceRoomAsync(
+            RaceRoomSharedMemorySource.Open,
+            cancellationToken,
+            statusCallback,
+            SourceRetryInterval);
         await RecordAsync(
             source,
             databasePath,
@@ -29,6 +35,46 @@ public static class TelemetryRecorder
             cancellationToken,
             statusCallback,
             stintCompletedCallback);
+    }
+
+    internal static async Task<TSource> WaitForRaceRoomAsync<TSource>(
+        Func<TSource> openSource,
+        CancellationToken cancellationToken,
+        Action<string>? statusCallback,
+        TimeSpan retryInterval)
+    {
+        var reportedWaiting = false;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var source = openSource();
+                if (reportedWaiting)
+                {
+                    Report("RaceRoom detectado. Conectando con la sesión...");
+                }
+
+                return source;
+            }
+            catch (RaceRoomNotRunningException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!reportedWaiting)
+                {
+                    Report("RaceRoom no está iniciado. Recopilación en espera...");
+                    reportedWaiting = true;
+                }
+
+                await Task.Delay(retryInterval, cancellationToken);
+            }
+        }
+
+        void Report(string message)
+        {
+            Console.WriteLine(message);
+            statusCallback?.Invoke(message);
+        }
     }
 
     internal static async Task RecordAsync(
