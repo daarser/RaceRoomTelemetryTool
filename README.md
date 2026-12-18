@@ -8,7 +8,7 @@ C#/.NET 10 telemetry recorder for RaceRoom. The solution includes a CLI and a si
 dotnet run --project src/RaceRoomTelemetry.App
 ```
 
-The window provides recording controls, a remembered auto-start option, 20/50 Hz sampling selection, a car-name filter, and a session/stint tree. Select a stint to export one `.ld`, or a session to export one file per stint. Use **Seleccionar...** to choose and remember the export folder. The 200 Hz option is omitted until it can be verified against RaceRoom's actual shared-memory update rate.
+The window provides recording controls, a remembered auto-start option, 20/50 Hz sampling selection, a car-name filter, and a session/stint tree. Stint rows show stint number, completed laps, compound and starting fuel; sample count is not displayed. RaceRoom's shared-memory API does not expose a dry/wet tire indicator, so that field is shown as unavailable. Select a stint to export one `.ld`, or a session to export one file per stint. Use **Seleccionar...** to choose and remember the export folder. The 200 Hz option is omitted until it can be verified against RaceRoom's actual shared-memory update rate.
 
 ## CLI
 
