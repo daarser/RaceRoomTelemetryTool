@@ -189,7 +189,8 @@ internal sealed class MainWindow : Window
                 _databasePath,
                 _settings.SampleFrequencyHz,
                 _recordingCancellation.Token,
-                message => _status.Text = message);
+                message => _status.Text = message,
+                () => Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = ReloadSessionsAfterStintAsync()));
         }
         catch (OperationCanceledException) when (_recordingCancellation.IsCancellationRequested)
         {
@@ -250,6 +251,18 @@ internal sealed class MainWindow : Window
             }
 
             _sessionsTree.Items.Add(sessionNode);
+        }
+    }
+
+    private async Task ReloadSessionsAfterStintAsync()
+    {
+        try
+        {
+            await LoadSessionsAsync();
+        }
+        catch (Exception exception)
+        {
+            _status.Text = $"Error al actualizar el listado: {exception.Message}";
         }
     }
 

@@ -11,7 +11,8 @@ public static class TelemetryRecorder
         string databasePath,
         int sampleFrequencyHz,
         CancellationToken cancellationToken,
-        Action<string>? statusCallback = null)
+        Action<string>? statusCallback = null,
+        Action? stintCompletedCallback = null)
     {
         if (sampleFrequencyHz is not (20 or 50))
         {
@@ -21,7 +22,13 @@ public static class TelemetryRecorder
         }
 
         using var source = RaceRoomSharedMemorySource.Open();
-        await RecordAsync(source, databasePath, sampleFrequencyHz, cancellationToken, statusCallback);
+        await RecordAsync(
+            source,
+            databasePath,
+            sampleFrequencyHz,
+            cancellationToken,
+            statusCallback,
+            stintCompletedCallback);
     }
 
     internal static async Task RecordAsync(
@@ -29,7 +36,8 @@ public static class TelemetryRecorder
         string databasePath,
         int sampleFrequencyHz,
         CancellationToken cancellationToken,
-        Action<string>? statusCallback = null)
+        Action<string>? statusCallback = null,
+        Action? stintCompletedCallback = null)
     {
         void Report(string message)
         {
@@ -58,6 +66,7 @@ public static class TelemetryRecorder
                 if (stint is not null && frame.SessionState.IsInPits)
                 {
                     await store!.FinishStintAsync(stint.Id, DateTimeOffset.UtcNow, CancellationToken.None);
+                    stintCompletedCallback?.Invoke();
                     Report($"Stint {stint.StintNumber} finished ({sequence} samples).");
                     stint = null;
                     stintTimer = null;
