@@ -237,7 +237,9 @@ internal sealed class MainWindow : Window
         {
             var sessionNode = new TreeViewItem
             {
-                Header = $"{session.StartedUtc.ToLocalTime():g} | {session.DriverName} | {session.TrackName} | {session.SessionType} | {session.CarName}",
+                Header = CreateExportRow(
+                    $"{session.StartedUtc.ToLocalTime():g} | {session.DriverName} | {session.TrackName} | {session.SessionType} | {session.CarName}",
+                    session),
                 Tag = session
             };
 
@@ -246,17 +248,44 @@ internal sealed class MainWindow : Window
             {
                 sessionNode.Items.Add(new TreeViewItem
                 {
-                    Header =
+                    Header = CreateExportRow(
                         $"Stint {stint.StintNumber} | {stint.LapsDriven?.ToString(CultureInfo.CurrentCulture) ?? "N/D"} vueltas" +
                         $" | Neumático: N/D | Compuesto: {FormatTireCompound(stint.TireSubtypeFront, stint.TireSubtypeRear)}" +
                         $" | Gasolina inicial: {stint.StartingFuelLiters?.ToString("F1", CultureInfo.CurrentCulture) ?? "N/D"} L" +
                         $" | {stint.SampleFrequencyHz} Hz",
+                        stint),
                     Tag = stint
                 });
             }
 
             _sessionsTree.Items.Add(sessionNode);
         }
+    }
+
+    private Control CreateExportRow(string text, object exportTarget)
+    {
+        var exportButton = new Button
+        {
+            Content = "Exp.",
+            Padding = new Thickness(5, 1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        exportButton.Click += async (_, eventArgs) =>
+        {
+            eventArgs.Handled = true;
+            await ExportAsync(exportTarget);
+        };
+
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center },
+                exportButton
+            }
+        };
     }
 
     private static string FormatTireCompound(int? front, int? rear)
@@ -329,17 +358,22 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        await ExportAsync(selectedNode.Tag);
+    }
+
+    private async Task ExportAsync(object? exportTarget)
+    {
+        if (exportTarget is not TelemetrySessionSummary &&
+            exportTarget is not TelemetryStintSummary)
+        {
+            _status.Text = "El elemento seleccionado no se puede exportar.";
+            return;
+        }
+
         SaveExportDirectory();
         if (string.IsNullOrWhiteSpace(_settings.ExportDirectory))
         {
             _status.Text = "Selecciona una carpeta de exportación.";
-            return;
-        }
-
-        if (selectedNode.Tag is not TelemetrySessionSummary &&
-            selectedNode.Tag is not TelemetryStintSummary)
-        {
-            _status.Text = "El elemento seleccionado no se puede exportar.";
             return;
         }
 
@@ -351,14 +385,14 @@ internal sealed class MainWindow : Window
             TelemetrySessionSummary? session;
             IReadOnlyList<TelemetryStintSummary> stints;
 
-            if (selectedNode.Tag is TelemetrySessionSummary selectedSession)
+            if (exportTarget is TelemetrySessionSummary selectedSession)
             {
                 session = selectedSession;
                 stints = await store.ListStintsAsync(session.Id);
             }
             else
             {
-                var selectedStint = (TelemetryStintSummary)selectedNode.Tag;
+                var selectedStint = (TelemetryStintSummary)exportTarget;
                 session = sessions.FirstOrDefault(candidate => candidate.Id == selectedStint.SessionId);
                 stints = [selectedStint];
             }
